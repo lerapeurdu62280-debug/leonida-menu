@@ -13,7 +13,7 @@ pub const NO_YES: &[&str] = &["Non", "Oui"];
 pub const OPTS: &[Opt] = &[
     Opt { key: "hud", label: "HUD en jeu", values: NO_YES, default: 1 },
     Opt { key: "compact", label: "Mode compact", values: NO_YES, default: 0 },
-    Opt { key: "corner", label: "Coin", values: &["Haut droite", "Haut gauche", "Bas droite", "Bas gauche"], default: 0 },
+    Opt { key: "corner", label: "Coin", values: &["Haut droite", "Haut gauche", "Bas droite", "Bas gauche"], default: 2 },
     Opt { key: "size", label: "Taille", values: &["80 %", "90 %", "100 %", "110 %", "125 %", "150 %"], default: 2 },
     Opt { key: "opacity", label: "Opacité", values: &["50 %", "60 %", "70 %", "80 %", "90 %", "100 %"], default: 3 },
     Opt { key: "theme", label: "Thème", values: &["Coucher de soleil", "Néon", "Océan", "Menthe", "Mono"], default: 0 },
