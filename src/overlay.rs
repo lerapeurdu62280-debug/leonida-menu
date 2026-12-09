@@ -285,12 +285,16 @@ fn run(mods_dir: Option<PathBuf>) -> Result<()> {
 
             if t_find.elapsed() > Duration::from_millis(500) {
                 t_find = Instant::now();
-                if game.map_or(true, |g| !IsWindow(Some(g)).as_bool()) {
-                    game = find_game(hwnd);
-                }
+                // toujours rechercher : le moteur peut recréer ou remplacer sa fenêtre
+                game = find_game(hwnd).or(game.filter(|g| IsWindow(Some(*g)).as_bool()));
             }
             let Some(g) = game else { continue };
-            let focused = GetForegroundWindow() == g;
+            // au premier plan = n'importe quelle fenêtre du jeu (pas seulement la plus grande)
+            let focused = {
+                let mut pid = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+                pid == GetCurrentProcessId()
+            };
 
             // --- entrées (seulement si le jeu a le focus) ---
             let mut changed = false;
