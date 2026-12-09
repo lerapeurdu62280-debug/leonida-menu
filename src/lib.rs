@@ -67,15 +67,38 @@ pub fn log(msg: &str) {
     }
 }
 
-/// Accès mémoire du jeu pour le scanner.
+/// Accès mémoire du jeu pour le scanner : par le moteur s'il fournit la table, sinon directement (mode autonome).
 pub fn mem_read(at: usize, out: &mut [u8]) -> bool {
-    API.get().is_some_and(|a| (a.read)(at, out.as_mut_ptr(), out.len()))
+    match API.get() {
+        Some(a) => (a.read)(at, out.as_mut_ptr(), out.len()),
+        None => unsafe {
+            use windows::Win32::System::{Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess};
+            ReadProcessMemory(GetCurrentProcess(), at as *const c_void, out.as_mut_ptr().cast(), out.len(), None).is_ok()
+        },
+    }
 }
 pub fn mem_write(at: usize, data: &[u8]) -> bool {
-    API.get().is_some_and(|a| (a.write)(at, data.as_ptr(), data.len()))
+    match API.get() {
+        Some(a) => (a.write)(at, data.as_ptr(), data.len()),
+        None => unsafe {
+            use windows::Win32::System::{Diagnostics::Debug::WriteProcessMemory, Threading::GetCurrentProcess};
+            WriteProcessMemory(GetCurrentProcess(), at as *const c_void, data.as_ptr().cast(), data.len(), None).is_ok()
+        },
+    }
 }
 pub fn image() -> (usize, usize) {
-    API.get().map_or((0, 0), |a| (a.image_base, a.image_size))
+    if let Some(a) = API.get() {
+        return (a.image_base, a.image_size);
+    }
+    // Mode autonome : l'exécutable du processus, taille lue dans son en-tête PE (SizeOfImage).
+    unsafe {
+        let base = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).map_or(0, |h| h.0 as usize);
+        if base == 0 {
+            return (0, 0);
+        }
+        let pe = *((base + 0x3c) as *const u32) as usize;
+        (base, *((base + pe + 0x50) as *const u32) as usize)
+    }
 }
 
 /// Appelée à chaque image, sur le fil du jeu : reste courte.
@@ -121,4 +144,38 @@ pub unsafe extern "C" fn victory_mod_init(api: *const ModApi) -> i32 {
     game::install_when_ready();
     log("leonida-menu: charge (INSERT ouvre le menu)");
     0
+}
+
+/// Le moteur 1.2.4 se contente de charger la DLL (sans appeler `victory_mod_init`) : au chargement,
+/// un fil attend un instant, et si la table n'est pas venue, démarre tout seul (pas de FPS : aucune image signalée).
+#[no_mangle]
+pub extern "system" fn DllMain(_module: *mut c_void, reason: u32, _reserved: *mut c_void) -> i32 {
+    if reason == 1 {
+        let _ = std::thread::Builder::new().name("leonida-menu-autonome".into()).spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            if API.get().is_some() {
+                return;
+            }
+            let dir = own_dir();
+            overlay::spawn(dir);
+            game::install_when_ready();
+            loop {
+                SHARED.lock().unwrap().scan.freeze_tick();
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        });
+    }
+    1
+}
+
+fn own_dir() -> Option<PathBuf> {
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT};
+    unsafe {
+        let mut h = HMODULE::default();
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, windows::core::PCWSTR(own_dir as *const u16), &mut h).ok()?;
+        let mut b = [0u16; 520];
+        let n = GetModuleFileNameW(Some(h), &mut b) as usize;
+        PathBuf::from(String::from_utf16_lossy(&b[..n])).parent().map(|p| p.to_path_buf())
+    }
 }
