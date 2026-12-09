@@ -281,7 +281,8 @@ fn run(mods_dir: Option<PathBuf>) -> Result<()> {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            std::thread::sleep(Duration::from_millis(16));
+            // le jeu est limité par le processeur : on ne lui vole rien quand rien ne bouge
+            std::thread::sleep(Duration::from_millis(if menu || !visible { 16 } else { 33 }));
 
             if t_find.elapsed() > Duration::from_millis(500) {
                 t_find = Instant::now();
@@ -377,7 +378,7 @@ fn run(mods_dir: Option<PathBuf>) -> Result<()> {
                 continue;
             }
             // HUD au repos : 20 images/s suffisent ; en animation : à chaque tour (~60/s)
-            if !moving && !showing_menu && visible && t_render.elapsed() < Duration::from_millis(50) {
+            if !moving && !showing_menu && visible && t_render.elapsed() < Duration::from_millis(250) {
                 continue;
             }
             t_render = Instant::now();

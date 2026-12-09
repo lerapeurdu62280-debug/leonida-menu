@@ -499,14 +499,19 @@ pub fn draw(p: &mut Painter, v: &View, an: &Anim) {
     }
 }
 
+/// Sans source d'images (moteur qui ne signale rien) : pas de faux « 0 ».
+fn fps_txt(v: &View, an: &Anim) -> String {
+    if v.sum.fps <= 0.0 { "--".into() } else { format!("{:.0}", an.fps) }
+}
+
 fn hud(p: &mut Painter, v: &View, an: &Anim) {
     let (w, h) = hud_size(v.s);
     let (st, sc) = status(an.fps);
     if v.s.on(COMPACT) {
         p.glass(0.0, 0.0, w, h, 28.0, 1.0);
         p.fill(18.0, 22.0, 12.0, 12.0, 6.0, sc, 1.0);
-        p.text(&format!("{:.0}", an.fps), 40.0, 4.0, 80.0, 48.0, 32.0, Wt::Light, Align::Left, WHITE, 1.0);
-        let nw = p.measure(&format!("{:.0}", an.fps), 32.0, Wt::Light);
+        p.text(&fps_txt(v, an), 40.0, 4.0, 80.0, 48.0, 32.0, Wt::Light, Align::Left, WHITE, 1.0);
+        let nw = p.measure(&fps_txt(v, an), 32.0, Wt::Light);
         p.text("FPS", 44.0 + nw, 22.0, 40.0, 18.0, 11.0, Wt::Semi, Align::Left, MUTED, 1.0);
         p.text(&format!("{:.1} ms", v.sum.ms_avg), w - 92.0, 4.0, 76.0, 48.0, 12.5, Wt::Semi, Align::Right, MUTED, 1.0);
         return;
@@ -516,7 +521,7 @@ fn hud(p: &mut Painter, v: &View, an: &Anim) {
     if v.s.on(CLOCK) {
         p.text(v.clock, pad, 8.0, 80.0, 16.0, 10.5, Wt::Semi, Align::Left, DIM, 1.0);
     }
-    let num = format!("{:.0}", an.fps);
+    let num = fps_txt(v, an);
     p.text(&num, pad - 2.0, 16.0, 150.0, 64.0, 54.0, Wt::Light, Align::Left, WHITE, 1.0);
     let nw = p.measure(&num, 54.0, Wt::Light);
     p.text("FPS", pad + nw + 4.0, 44.0, 40.0, 20.0, 11.5, Wt::Semi, Align::Left, MUTED, 1.0);
