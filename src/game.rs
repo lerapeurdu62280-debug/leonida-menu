@@ -30,6 +30,26 @@ const FIND_PED: Site = Site { name: "FIND_PED", rva: 0x4B0330, bytes: &[0x84, 0x
 const VEH_READ: Site = Site { name: "VEH_READ", rva: 0x3011A91, bytes: &[0x48, 0x8B, 0x3D, 0x30, 0x46, 0xB6, 0x07] };
 
 /// Modèles de véhicules que les triches du jeu font apparaître (hachages), dans l'ordre.
+/// (hash du modèle, &id, 0) -> archétype ; `bool HasModelLoaded(id)` ; la native REQUEST_MODEL (modèle, 0).
+/// La triche « véhicule » du jeu plante (image+0x2215c35, écriture en 0) si le modèle n'est pas déjà en mémoire :
+/// on le demande d'abord, et on la lance une fois le modèle chargé (relevé par le trainer d'edupode).
+const ARCHETYPE: Site = Site { name: "ARCHETYPE", rva: 0xBF810, bytes: &[0x56, 0x57, 0x55, 0x53, 0x48, 0x85, 0xC9, 0x74, 0x4B, 0x44, 0x8B, 0x15, 0xB4, 0x64, 0x61, 0x07] };
+const MODEL_LOADED: Site = Site { name: "MODEL_LOADED", rva: 0x4F16110, bytes: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xCD, 0x81, 0xE5, 0xFF, 0xFF, 0x3F, 0x00] };
+const REQUEST_MODEL: Site = Site { name: "REQUEST_MODEL", rva: 0x4461060, bytes: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE, 0x78, 0x28, 0x48, 0x8D, 0x3D] };
+const NO_MODEL: u32 = 0x3F_FFFF;
+/// Le véhicule en cours de chargement : (modèle, id, depuis).
+static LOADING: Mutex<Option<(u64, u32, std::time::Instant)>> = Mutex::new(None);
+
+/// Le contexte d'appel d'une native du jeu (ce que sa machine virtuelle passe).
+#[repr(C)]
+struct CallContext {
+    args: *mut u64,
+    results: *mut u64,
+    arg_cells: u32,
+    result_cells: u32,
+    rest: [u64; 16],
+}
+
 pub const CARS: [u64; 8] = [
     0x1D27_91CE_E56C_976B, 0x3B9B_283A_5603_D341, 0x4E86_41A5_68EE_2D15, 0x71C4_65A1_4056_5342,
     0xC39F_87F8_ECBD_A3FB, 0x76E8_A9BA_E0C0_7D92, 0x53B4_CEE6_BF57_A0AC, 0x10D3_23D5_55AC_74DB,
@@ -164,11 +184,15 @@ pub unsafe fn detour(site: usize, hook: extern "C" fn()) -> Result<(), &'static 
 extern "C" fn on_game_thread() {
     let acts = match QUEUE.try_lock() {
         Ok(mut q) if !q.is_empty() => std::mem::take(&mut *q),
-        _ => return,
+        _ => {
+            spawn_when_loaded();
+            return;
+        }
     };
     for a in acts {
         run(a);
     }
+    spawn_when_loaded();
 }
 
 fn ok(a: Action) -> bool {
@@ -178,7 +202,15 @@ fn ok(a: Action) -> bool {
         Action::WantedUp => &WANTED_UP,
         Action::WantedDown => &WANTED_DOWN,
         Action::NextWeather => &WEATHER,
-        Action::SpawnCar(_) => &SPAWN,
+        Action::SpawnCar(_) => {
+            for s in [&SPAWN, &ARCHETYPE, &MODEL_LOADED, &REQUEST_MODEL] {
+                if !matches(s) {
+                    note(&format!("{} : absente de cette version du jeu", s.name));
+                    return false;
+                }
+            }
+            return true;
+        }
         Action::AddMoney(_) => return true, // money::add vérifie ses propres fonctions
     };
     if matches(s) {
@@ -204,9 +236,22 @@ fn run(a: Action) {
             note("Météo suivante.");
         }
         Action::SpawnCar(i) => {
-            let Some(model) = CARS.get(i as usize) else { return };
-            game!(SPAWN, fn(u64))(*model);
-            note("Véhicule demandé : il arrive à côté de toi.");
+            let Some(&model) = CARS.get(i as usize) else { return };
+            let mut l = LOADING.lock().unwrap_or_else(|e| e.into_inner());
+            if l.is_some() {
+                note("Un véhicule à la fois : le précédent charge encore.");
+                return;
+            }
+            let mut id = NO_MODEL;
+            if game!(ARCHETYPE, fn(u64, *mut u32, u8) -> usize)(model, &mut id, 0) == 0 || id & NO_MODEL == NO_MODEL {
+                note("Le jeu ne connaît pas ce véhicule.");
+                return;
+            }
+            if game!(MODEL_LOADED, fn(u32) -> u8)(id) == 0 {
+                request_model(model);
+            }
+            *l = Some((model, id, std::time::Instant::now()));
+            note("Véhicule en chargement…");
         }
         Action::WantedUp | Action::WantedDown | Action::AddMoney(_) if ped == 0 => note("Pas de joueur pour l'instant."),
         Action::AddMoney(n) => note(&crate::money::add(ped, n)),
@@ -258,6 +303,27 @@ pub fn install_when_ready() {
             }
         })
         .ok();
+}
+
+fn request_model(model: u64) {
+    let mut args = [model, 0];
+    let mut results = [0u64; 4];
+    let mut ctx = CallContext { args: args.as_mut_ptr(), results: results.as_mut_ptr(), arg_cells: 2, result_cells: 0, rest: [0; 16] };
+    game!(REQUEST_MODEL, fn(*mut CallContext))(&mut ctx);
+}
+
+/// Le véhicule demandé arrive dès que son modèle est chargé (15 s au plus).
+fn spawn_when_loaded() {
+    let Ok(mut l) = LOADING.try_lock() else { return };
+    let Some((model, id, since)) = *l else { return };
+    if game!(MODEL_LOADED, fn(u32) -> u8)(id) != 0 {
+        *l = None;
+        game!(SPAWN, fn(u64))(model);
+        note("Véhicule demandé : il arrive à côté de toi.");
+    } else if since.elapsed().as_secs() >= 15 {
+        *l = None;
+        note("Le jeu n'a pas chargé ce véhicule en 15 s : réessaie, ou choisis-en un autre.");
+    }
 }
 
 #[cfg(test)]

@@ -213,8 +213,8 @@ pub fn add(ped: usize, amount: i64) -> String {
     };
     match (ok, to_stash > 0) {
         (false, _) => "Argent : le jeu a refusé l'ajout.".into(),
-        (true, true) => format!("+{} $ : {} en poche, {} au coffre de la maison.", fmt(amount), fmt(to_pocket), fmt(to_stash)),
-        (true, false) => format!("+{} $ en poche.", fmt(amount)),
+        (true, true) => format!("+{} $ : {} en poche, {} au coffre. À dépenser dans la partie : le jeu ne le garde pas à la sauvegarde.", fmt(amount), fmt(to_pocket), fmt(to_stash)),
+        (true, false) => format!("+{} $ en poche. À dépenser dans la partie : le jeu ne le garde pas à la sauvegarde.", fmt(amount)),
     }
 }
 
