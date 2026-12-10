@@ -43,6 +43,7 @@ pub enum Action {
     WantedDown,
     NextWeather,
     SpawnCar(u8),
+    AddMoney(i64),
 }
 
 pub static QUEUE: Mutex<Vec<Action>> = Mutex::new(Vec::new());
@@ -173,6 +174,7 @@ fn ok(a: Action) -> bool {
         Action::WantedDown => &WANTED_DOWN,
         Action::NextWeather => &WEATHER,
         Action::SpawnCar(_) => &SPAWN,
+        Action::AddMoney(_) => return true, // money::add vérifie ses propres fonctions
     };
     if matches(s) {
         true
@@ -201,7 +203,8 @@ fn run(a: Action) {
             game!(SPAWN, fn(u64))(*model);
             note("Véhicule demandé : il arrive à côté de toi.");
         }
-        Action::WantedUp | Action::WantedDown if ped == 0 => note("Pas de joueur pour l'instant."),
+        Action::WantedUp | Action::WantedDown | Action::AddMoney(_) if ped == 0 => note("Pas de joueur pour l'instant."),
+        Action::AddMoney(n) => note(&crate::money::add(ped, n)),
         Action::WantedUp => {
             game!(WANTED_UP, fn(usize))(ped);
             note("Étoile de recherche ajoutée.");

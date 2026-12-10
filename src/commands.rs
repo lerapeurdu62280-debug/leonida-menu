@@ -1,6 +1,7 @@
 //! Mode caché : rien ne s'affiche dans le jeu (l'overlay faisait bugger certains joueurs au démarrage).
 //! Le lanceur écrit ses ordres dans `mods\leonida-commands.txt` (une ligne par ordre) ; on répond
-//! dans `mods\leonida-status.txt` : ligne 1 = `pret=1` ou `pret=0`, ligne 2 = dernier message.
+//! dans `mods\leonida-status.txt` : ligne 1 = `pret=1` ou `pret=0`, ligne 2 = dernier message,
+//! ligne 3 = `argent=1` quand le bouton Argent du lanceur peut servir.
 use crate::game::{self, Action, CARS, HOOKED};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -14,6 +15,7 @@ pub fn parse(line: &str) -> Option<Action> {
         ("wanted+", None) => Some(Action::WantedUp),
         ("wanted-", None) => Some(Action::WantedDown),
         ("weather", None) => Some(Action::NextWeather),
+        ("money", Some(n)) => n.parse::<i64>().ok().filter(|v| (1..=10_000_000).contains(v)).map(Action::AddMoney),
         _ => None,
     }
 }
@@ -33,7 +35,8 @@ pub fn watch(dir: Option<PathBuf>) {
                     }
                 }
             }
-            let now = format!("pret={}\n{}\n", HOOKED.load(Ordering::Relaxed) as u8, game::status());
+            let hooked = HOOKED.load(Ordering::Relaxed);
+            let now = format!("pret={}\n{}\nargent={}\n", hooked as u8, game::status(), (hooked && crate::money::available()) as u8);
             if now != last && std::fs::write(&out, &now).is_ok() {
                 last = now;
             }
@@ -50,7 +53,9 @@ mod tests {
         assert_eq!(parse("car 8"), None);
         assert_eq!(parse("heal"), Some(Action::Heal));
         assert_eq!(parse("wanted-"), Some(Action::WantedDown));
-        assert_eq!(parse("money 5"), None);
+        assert_eq!(parse("money 5"), Some(Action::AddMoney(5)));
+        assert_eq!(parse("money 0"), None);
+        assert_eq!(parse("money 99999999"), None);
         assert_eq!(parse(""), None);
     }
 }

@@ -1,6 +1,7 @@
 //! Leonida Menu : mod du moteur (DLL dans `mods\`). Écrit de zéro. Parle au moteur par la table C
 //! documentée (`victory_mod_init`) ; l'overlay vit dans son propre thread (voir `overlay`).
 pub mod commands;
+pub mod money;
 pub mod game;
 pub mod metrics;
 pub mod overlay;
