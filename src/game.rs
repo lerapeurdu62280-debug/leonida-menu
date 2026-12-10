@@ -243,8 +243,10 @@ fn run(a: Action) {
                 return;
             }
             let mut id = NO_MODEL;
-            if game!(ARCHETYPE, fn(u64, *mut u32, u8) -> usize)(model, &mut id, 0) == 0 || id & NO_MODEL == NO_MODEL {
-                note("Le jeu ne connaît pas ce véhicule.");
+            // Comme la triche elle-même : seul l'identifiant rendu compte (la valeur de retour n'est pas fiable).
+            game!(ARCHETYPE, fn(u64, *mut u32, u8) -> usize)(model, &mut id, 0);
+            if id & NO_MODEL == NO_MODEL {
+                note("Ce véhicule n'est pas disponible dans votre partie pour l'instant.");
                 return;
             }
             if game!(MODEL_LOADED, fn(u32) -> u8)(id) == 0 {
