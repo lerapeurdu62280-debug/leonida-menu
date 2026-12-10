@@ -1,0 +1,56 @@
+//! Mode caché : rien ne s'affiche dans le jeu (l'overlay faisait bugger certains joueurs au démarrage).
+//! Le lanceur écrit ses ordres dans `mods\leonida-commands.txt` (une ligne par ordre) ; on répond
+//! dans `mods\leonida-status.txt` : ligne 1 = `pret=1` ou `pret=0`, ligne 2 = dernier message.
+use crate::game::{self, Action, CARS, HOOKED};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+
+pub fn parse(line: &str) -> Option<Action> {
+    let mut w = line.split_whitespace();
+    match (w.next()?, w.next()) {
+        ("car", Some(n)) => n.parse::<u8>().ok().filter(|i| (*i as usize) < CARS.len()).map(Action::SpawnCar),
+        ("heal", None) => Some(Action::Heal),
+        ("repair", None) => Some(Action::RepairCar),
+        ("wanted+", None) => Some(Action::WantedUp),
+        ("wanted-", None) => Some(Action::WantedDown),
+        ("weather", None) => Some(Action::NextWeather),
+        _ => None,
+    }
+}
+
+pub fn watch(dir: Option<PathBuf>) {
+    let Some(dir) = dir else { return };
+    let (cmd, out) = (dir.join("leonida-commands.txt"), dir.join("leonida-status.txt"));
+    let _ = std::fs::write(&cmd, ""); // jamais rejouer un ordre d'une session précédente
+    let _ = std::thread::Builder::new().name("leonida-commandes".into()).spawn(move || {
+        let mut last = String::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if let Ok(text) = std::fs::read_to_string(&cmd) {
+                if !text.trim().is_empty() && std::fs::write(&cmd, "").is_ok() {
+                    for a in text.lines().filter_map(parse) {
+                        game::ask(a);
+                    }
+                }
+            }
+            let now = format!("pret={}\n{}\n", HOOKED.load(Ordering::Relaxed) as u8, game::status());
+            if now != last && std::fs::write(&out, &now).is_ok() {
+                last = now;
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ordres() {
+        assert_eq!(parse("car 3"), Some(Action::SpawnCar(3)));
+        assert_eq!(parse("car 8"), None);
+        assert_eq!(parse("heal"), Some(Action::Heal));
+        assert_eq!(parse("wanted-"), Some(Action::WantedDown));
+        assert_eq!(parse("money 5"), None);
+        assert_eq!(parse(""), None);
+    }
+}

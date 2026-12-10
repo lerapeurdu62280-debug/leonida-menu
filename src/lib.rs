@@ -1,5 +1,6 @@
 //! Leonida Menu : mod du moteur (DLL dans `mods\`). Écrit de zéro. Parle au moteur par la table C
 //! documentée (`victory_mod_init`) ; l'overlay vit dans son propre thread (voir `overlay`).
+pub mod commands;
 pub mod game;
 pub mod metrics;
 pub mod overlay;
@@ -140,9 +141,9 @@ pub unsafe extern "C" fn victory_mod_init(api: *const ModApi) -> i32 {
     let _ = API.set(api);
     (api.on_frame)(tick, std::ptr::null_mut());
     let dir = (api.version >= 2 && !api.mods_dir.is_null()).then(|| PathBuf::from(CStr::from_ptr(api.mods_dir).to_string_lossy().into_owned()));
-    overlay::spawn(dir);
+    commands::watch(dir);
     game::install_when_ready();
-    log("leonida-menu: charge (INSERT ouvre le menu)");
+    log("leonida-menu: charge (mode cache, ordres du lanceur)");
     0
 }
 
@@ -157,7 +158,7 @@ pub extern "system" fn DllMain(_module: *mut c_void, reason: u32, _reserved: *mu
                 return;
             }
             let dir = own_dir();
-            overlay::spawn(dir);
+            commands::watch(dir);
             game::install_when_ready();
             loop {
                 SHARED.lock().unwrap().scan.freeze_tick();
