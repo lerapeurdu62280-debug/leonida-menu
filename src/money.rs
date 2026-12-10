@@ -180,7 +180,7 @@ pub fn add(ped: usize, amount: i64) -> String {
         false
     };
     let Some(&pocket) = all.iter().find(|&&n| def_of(n) == Some(POCKET) && under_root(n)) else {
-        return "Argent : poche du personnage introuvable.".into();
+        return "Argent : partie pas encore chargée, réessayez dans un instant.".into();
     };
     let stash = all.iter().copied().find(|&n| def_of(n) == Some(STASH));
     let cash_in = |c: usize| all.iter().copied().find(|&n| def_of(n) == Some(CASH) && ptr_at(n + 0x30).and_then(id_of) == id_of(c));

@@ -92,15 +92,38 @@ pub fn image() -> (usize, usize) {
     if let Some(a) = API.get() {
         return (a.image_base, a.image_size);
     }
-    // Mode autonome : l'exécutable du processus, taille lue dans son en-tête PE (SizeOfImage).
-    unsafe {
-        let base = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).map_or(0, |h| h.0 as usize);
-        if base == 0 {
-            return (0, 0);
-        }
-        let pe = *((base + 0x3c) as *const u32) as usize;
-        (base, *((base + pe + 0x50) as *const u32) as usize)
+    // Mode autonome : LARP place lui-même le jeu en mémoire (ce n'est pas un module Windows, et l'exécutable du
+    // processus est larp.exe) : on cherche la réservation dont la fonction de manette du jeu est à sa place.
+    if let Some(g) = GAME_IMAGE.get() {
+        return *g;
     }
+    match find_game_image() {
+        Some(g) => *GAME_IMAGE.get_or_init(|| g),
+        None => (0, 0),
+    }
+}
+
+static GAME_IMAGE: OnceLock<(usize, usize)> = OnceLock::new();
+
+fn find_game_image() -> Option<(usize, usize)> {
+    use windows::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT};
+    let (rva, sig) = game::anchor();
+    let mut at = 0x1_0000usize;
+    let mut buf = vec![0u8; sig.len()];
+    while at < 0x7FFF_FFFF_0000 {
+        let mut mbi = MEMORY_BASIC_INFORMATION::default();
+        // SAFETY : VirtualQuery ne fait que décrire l'espace d'adresses du processus.
+        if unsafe { VirtualQuery(Some(at as *const c_void), &mut mbi, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 {
+            break;
+        }
+        let (base, size) = (mbi.BaseAddress as usize, mbi.RegionSize);
+        let alloc = mbi.AllocationBase as usize;
+        if mbi.State == MEM_COMMIT && alloc == base && mem_read(base + rva, &mut buf) && buf == sig {
+            return Some((base, 0x0B06_C0DC));
+        }
+        at = base.checked_add(size.max(0x1000))?;
+    }
+    None
 }
 
 /// Appelée à chaque image, sur le fil du jeu : reste courte.

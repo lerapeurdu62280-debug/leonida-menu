@@ -46,6 +46,11 @@ pub enum Action {
     AddMoney(i64),
 }
 
+/// La fonction de manette du jeu (rva, signature) : sert à retrouver l'image du jeu dans la mémoire de LARP.
+pub fn anchor() -> (usize, &'static [u8]) {
+    (PAD.rva, PAD.bytes)
+}
+
 pub static QUEUE: Mutex<Vec<Action>> = Mutex::new(Vec::new());
 pub static STATUS: Mutex<String> = Mutex::new(String::new());
 pub static HOOKED: AtomicBool = AtomicBool::new(false);
