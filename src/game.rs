@@ -50,9 +50,11 @@ struct CallContext {
     rest: [u64; 16],
 }
 
+/// Clé de modèle = 64 bits bas de MurmurHash3_x64_128 (graine 0) du nom en minuscules (vérifié contre les clés
+/// publiées par CTA/Kerosene). Ordre : Tempesta, Itali RSX, Emerus, Furia, Banshee, Coquette, '90 Elegy, Dominator.
 pub const CARS: [u64; 8] = [
-    0x1D27_91CE_E56C_976B, 0x3B9B_283A_5603_D341, 0x4E86_41A5_68EE_2D15, 0x71C4_65A1_4056_5342,
-    0xC39F_87F8_ECBD_A3FB, 0x76E8_A9BA_E0C0_7D92, 0x53B4_CEE6_BF57_A0AC, 0x10D3_23D5_55AC_74DB,
+    0xC5DF_EB18_0225_A12A, 0xFC18_EF4C_CE88_602D, 0x9132_B1FA_6B15_6C7C, 0x53A3_F4AE_497E_0C3B,
+    0x4892_BE1F_9E76_DE37, 0xEAAF_21F3_8026_627D, 0xD3A1_9CEC_E719_C563, 0x01A1_AE9A_B238_0F78,
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
