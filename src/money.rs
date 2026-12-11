@@ -166,7 +166,11 @@ fn set_amount(map: usize, inv: usize, item: usize, new: i64) -> bool {
 }
 
 /// Ce qu'on peut ajouter à la poche (plafond du jeu : 20 000 $).
+/// Variation possible de la poche : ajout borné au plafond, retrait qui y laisse au moins 1 $ (la pile doit rester).
 pub fn room(amount: i64, in_pocket: i64) -> i64 {
+    if amount < 0 {
+        return amount.max(1 - in_pocket).min(0);
+    }
     amount.clamp(0, (POCKET_MAX - in_pocket).max(0))
 }
 
@@ -203,7 +207,7 @@ pub fn add(ped: usize, amount: i64) -> String {
     let have = amount_of(item);
     let add = room(amount, have);
     if add == 0 {
-        return format!("Argent : la poche est pleine ({} $ au plus).", POCKET_MAX);
+        return if amount < 0 { "Argent : la poche est déjà au minimum.".into() } else { format!("Argent : la poche est pleine ({} $ au plus).", POCKET_MAX) };
     }
     let ok = set_amount(map, inv, item, have + add);
     let fmt = |v: i64| {
@@ -218,7 +222,11 @@ pub fn add(ped: usize, amount: i64) -> String {
         o
     };
     if ok {
-        format!("+{} $ en poche. À dépenser dans la partie : le jeu ne le garde pas à la sauvegarde.", fmt(add))
+        if add < 0 {
+            format!("{} $ retirés de la poche : de la place pour la réserve.", fmt(add))
+        } else {
+            format!("+{} $ en poche. À dépenser dans la partie : le jeu ne le garde pas à la sauvegarde.", fmt(add))
+        }
     } else {
         "Argent : le jeu a refusé l'ajout.".into()
     }
@@ -233,5 +241,7 @@ mod tests {
         assert_eq!(room(100_000, 5_000), 15_000);
         assert_eq!(room(100_000, 25_000), 0);
         assert_eq!(room(-5, 0), 0);
+        assert_eq!(room(-5000, 20000), -5000);
+        assert_eq!(room(-5000, 300), -299);
     }
 }

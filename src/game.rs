@@ -190,24 +190,36 @@ const ARMOUR: Site = Site { name: "ARMOUR", rva: 0x0C6_5570, bytes: &[0x56, 0x48
 
 const SPAWN_LIFT: (usize, [u8; 8]) = (0x301_1E00, [0xC5, 0xF2, 0x58, 0x0D, 0xCC, 0x7D, 0x14, 0x03]);
 
-/// Neutralise la levée de 2 m (une fois, seulement si les octets sont bien ceux attendus).
-fn drop_spawn_lift() {
-    static DONE: std::sync::Once = std::sync::Once::new();
-    DONE.call_once(|| {
-        let at = image().0 + SPAWN_LIFT.0;
-        let mut b = [0u8; 8];
-        if !mem_read(at, &mut b) || b != SPAWN_LIFT.1 {
-            return;
-        }
+/// Neutralise la levée de 2 m (une fois, seulement si les octets sont bien ceux attendus). Dit ce qu'il a trouvé.
+fn drop_spawn_lift() -> String {
+    static DONE: Mutex<Option<String>> = Mutex::new(None);
+    let Ok(mut done) = DONE.lock() else { return String::new() };
+    if let Some(r) = done.as_ref() {
+        return r.clone();
+    }
+    let at = image().0 + SPAWN_LIFT.0;
+    let mut b = [0u8; 8];
+    let r = if !mem_read(at, &mut b) {
+        "levée : illisible".to_string()
+    } else if b == [0x90; 8] {
+        "levée : déjà retirée".to_string()
+    } else if b != SPAWN_LIFT.1 {
+        format!("levée : octets inattendus {}", b.iter().map(|x| format!("{x:02X}")).collect::<String>())
+    } else {
         let mut old = PAGE_PROTECTION_FLAGS(0);
         // SAFETY : 8 octets vérifiés ci-dessus, remplacés d'un seul coup par des NOP.
         unsafe {
             if VirtualProtect(at as *const c_void, 8, PAGE_EXECUTE_READWRITE, &mut old).is_ok() {
                 (*(at as *const AtomicU64)).store(u64::from_le_bytes([0x90; 8]), Ordering::SeqCst);
                 let _ = VirtualProtect(at as *const c_void, 8, old, &mut old);
+                "levée : retirée".to_string()
+            } else {
+                "levée : protection refusée".to_string()
             }
         }
-    });
+    };
+    *done = Some(r.clone());
+    r
 }
 
 static BALANCES: Mutex<String> = Mutex::new(String::new());
@@ -383,9 +395,9 @@ fn spawn_when_loaded() {
     let Some((model, id, since)) = *l else { return };
     if game!(MODEL_LOADED, fn(u32) -> u8)(id) != 0 {
         *l = None;
-        drop_spawn_lift();
+        let lift = drop_spawn_lift();
         game!(SPAWN, fn(u64))(model);
-        note("Véhicule demandé : il arrive à côté de toi.");
+        note(&format!("Véhicule demandé : il arrive à côté de toi ({lift})."));
     } else if since.elapsed().as_secs() >= 15 {
         *l = None;
         note("Le jeu n'a pas chargé ce véhicule en 15 s : réessaie, ou choisis-en un autre.");

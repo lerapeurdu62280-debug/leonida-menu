@@ -17,7 +17,7 @@ pub fn parse(line: &str) -> Option<Action> {
         ("wanted+", None) => Some(Action::WantedUp),
         ("wanted-", None) => Some(Action::WantedDown),
         ("weather", None) => Some(Action::NextWeather),
-        ("money", Some(n)) => n.parse::<i64>().ok().filter(|v| (1..=10_000_000).contains(v)).map(Action::AddMoney),
+        ("money", Some(n)) => n.parse::<i64>().ok().filter(|v| (1..=10_000_000).contains(v) || (-20_000..=-1).contains(v)).map(Action::AddMoney),
         _ => None,
     }
 }
@@ -67,6 +67,7 @@ mod tests {
         assert_eq!(parse("wanted-"), Some(Action::WantedDown));
         assert_eq!(parse("money 5"), Some(Action::AddMoney(5)));
         assert_eq!(parse("money 0"), None);
+        assert_eq!(parse("money -5000"), Some(Action::AddMoney(-5000)));
         assert_eq!(parse("money 99999999"), None);
         assert_eq!(parse(""), None);
     }
