@@ -65,6 +65,8 @@ pub enum Action {
     WantedDown,
     NextWeather,
     SpawnCar(u8),
+    Armour,
+    Inventory,
     AddMoney(i64),
 }
 
@@ -183,6 +185,9 @@ pub unsafe fn detour(site: usize, hook: extern "C" fn()) -> Result<(), &'static 
 }
 
 /// `vaddss xmm1, xmm1, [+2,0 m]` dans SPAWN : le jeu lève le véhicule de 2 m, il tombait du ciel. Relevé par GhostX.
+/// Remplit l'armure du personnage (ped). Relevé par GhostX.
+const ARMOUR: Site = Site { name: "ARMOUR", rva: 0x0C6_5570, bytes: &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x41] };
+
 const SPAWN_LIFT: (usize, [u8; 8]) = (0x301_1E00, [0xC5, 0xF2, 0x58, 0x0D, 0xCC, 0x7D, 0x14, 0x03]);
 
 /// Neutralise la levée de 2 m (une fois, seulement si les octets sont bien ceux attendus).
@@ -205,8 +210,30 @@ fn drop_spawn_lift() {
     });
 }
 
+static BALANCES: Mutex<String> = Mutex::new(String::new());
+
+/// Les soldes, relus toutes les 2 s sur le fil du jeu quand un joueur est là.
+fn refresh_balances() {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let Ok(mut last) = LAST.try_lock() else { return };
+    if last.is_some_and(|t| t.elapsed().as_secs() < 2) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    let ped = rd_u64(PED_GLOBAL.load(Ordering::Relaxed) as usize) as usize;
+    let now = if ped == 0 { String::new() } else { crate::money::balances() };
+    if let Ok(mut b) = BALANCES.lock() {
+        *b = now;
+    }
+}
+
+pub fn balances() -> String {
+    BALANCES.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
 /// Tourne sur le fil du jeu, plusieurs fois par seconde. Ne bloque jamais et ne panique jamais.
 extern "C" fn on_game_thread() {
+    refresh_balances();
     let acts = match QUEUE.try_lock() {
         Ok(mut q) if !q.is_empty() => std::mem::take(&mut *q),
         _ => {
@@ -236,7 +263,8 @@ fn ok(a: Action) -> bool {
             }
             return true;
         }
-        Action::AddMoney(_) => return true, // money::add vérifie ses propres fonctions
+        Action::AddMoney(_) | Action::Inventory => return true, // money vérifie ses propres fonctions
+        Action::Armour => &ARMOUR,
     };
     if matches(s) {
         true
@@ -282,6 +310,16 @@ fn run(a: Action) {
         }
         Action::WantedUp | Action::WantedDown | Action::AddMoney(_) if ped == 0 => note("Pas de joueur pour l'instant."),
         Action::AddMoney(n) => note(&crate::money::add(ped, n)),
+        Action::Armour if ped != 0 => {
+            game!(ARMOUR, fn(usize))(ped);
+            note("Armure remplie.");
+        }
+        Action::Inventory if ped != 0 => {
+            let text = crate::money::inventory(ped);
+            let ok = crate::commands::write_beside("leonida-inventaire.txt", &text);
+            note(if ok { "Inventaire écrit dans mods\\leonida-inventaire.txt." } else { "Inventaire : écriture impossible." });
+        }
+        Action::Armour | Action::Inventory => note("Pas de joueur pour l'instant."),
         Action::WantedUp => {
             game!(WANTED_UP, fn(usize))(ped);
             note("Étoile de recherche ajoutée.");

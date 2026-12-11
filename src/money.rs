@@ -26,6 +26,54 @@ fn matches(s: &Site) -> bool {
     mem_read(image().0 + s.rva, &mut b) && b == s.bytes
 }
 
+/// Soldes lus par le jeu lui-même (sans argument) : poche, banque (BuckMe + épargne), coffre. Adresses relevées par
+/// KillianG / Kerosene (MIT) et GhostX.
+const GET_CASH: Site = Site { rva: 0x00B7_C9E0, bytes: &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x4D] };
+const GET_BANK: Site = Site { rva: 0x00B7_C910, bytes: &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x1D] };
+const GET_STASH: Site = Site { rva: 0x00B7_C990, bytes: &[0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x9D] };
+
+/// « comptes=poche;banque;coffre » pour le lanceur, ou vide si le jeu n'est pas prêt. Sur le fil du jeu, joueur chargé.
+pub fn balances() -> String {
+    let get = |s: &Site| {
+        // SAFETY : prologue vérifié juste avant ; fonction sans argument du jeu.
+        matches(s).then(|| unsafe { std::mem::transmute::<usize, extern "C" fn() -> i64>(image().0 + s.rva) }())
+    };
+    match (get(&GET_CASH), get(&GET_BANK), get(&GET_STASH)) {
+        (Some(c), Some(b), Some(s)) => format!("comptes={c};{b};{s}"),
+        _ => String::new(),
+    }
+}
+
+/// Noms connus des objets d'inventaire (joaat du nom), pour lire l'état du compte.
+const NAMES: [(u32, &str); 6] = [
+    (CASH, "currency_cash"),
+    (0x33D9_3B8C, "bank_checking"),
+    (0x3CC1_25DE, "bank_savings"),
+    (0xB26A_D4A1, "bank_frozen"),
+    (POCKET, "poche"),
+    (0x2CD6_158B, "account_frozen"),
+];
+
+/// Tout l'inventaire du joueur, une ligne par objet : définition, nom connu, quantité, définition du contenant.
+pub fn inventory(ped: usize) -> String {
+    let Some(id) = u32_at(ped + ENTITY_ID) else { return "pas de joueur\n".into() };
+    if !matches(&INVENTORY_GET) {
+        return "absent de cette version du jeu\n".into();
+    }
+    // SAFETY : signature vérifiée ci-dessus.
+    let get = unsafe { std::mem::transmute::<usize, extern "C" fn(u32) -> usize>(image().0 + INVENTORY_GET.rva) };
+    let inv = get(id);
+    let Some(map) = (inv != 0).then(|| ptr_at(inv + 0x10)).flatten() else { return "inventaire introuvable\n".into() };
+    let mut out = String::from("definition nom quantite contenant\n");
+    for n in nodes(map) {
+        let d = def_of(n).unwrap_or(0);
+        let name = NAMES.iter().find(|(h, _)| *h == d).map_or("-", |(_, s)| s);
+        let parent = ptr_at(n + 0x30).and_then(def_of).unwrap_or(0);
+        out += &format!("{d:08X} {name} {} {parent:08X}\n", amount_of(n));
+    }
+    out
+}
+
 /// Les deux fonctions du jeu sont là (même version que celle étudiée).
 pub fn available() -> bool {
     matches(&INVENTORY_GET) && matches(&APPLY_RECORD)
