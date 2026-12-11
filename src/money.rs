@@ -75,6 +75,8 @@ const LIFTED_MAX: i64 = 0x7FFF_FFFF;
 const SLOT_BUCKME_1: u32 = 0x0068_54CF;
 /// Palier le plus haut du jeu ; au-delà de i32::MAX BuckMe affiche un objectif négatif et se bloque (menyoo-dx12).
 const BUCKME_MAX: i64 = 1_500_000;
+/// Boîtes des comptes BuckMe : courant palier 1, puis compte famille (relevé dans l'inventaire du joueur).
+const BANK_BOXES: [u32; 2] = [0x2645_7C8E, 0xCFEF_DCF1];
 static TABLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Plafond actuel de la poche (relevé une fois les plafonds levés).
@@ -274,7 +276,21 @@ pub fn add(ped: usize, amount: i64) -> String {
     // Seule la pile de billets déjà en poche est modifiée : une pile inventée (coffre de la maison) se voit mais
     // bloque retraits et virements, car le registre du compte ne la connaît pas.
     let Some(item) = all.iter().copied().find(|&n| def_of(n) == Some(CASH) && ptr_at(n + 0x30).and_then(id_of) == id_of(pocket)) else {
-        return "Argent : ayez au moins 1 $ en poche (ramassez ou retirez un billet), puis réessayez.".into();
+        // Poche vide : le jeu a retiré la pile. On crédite une pile bancaire que le jeu a créée lui-même (compte
+        // courant, sinon compte famille), jamais une pile inventée ; un retrait au distributeur recrée la poche.
+        let bank = all.iter().copied().find(|&n| {
+            def_of(n) == Some(CASH) && ptr_at(n + 0x30).and_then(def_of).is_some_and(|d| BANK_BOXES.contains(&d))
+        });
+        let Some(bank) = bank.filter(|_| amount > 0 && LIFTED.load(std::sync::atomic::Ordering::Relaxed)) else {
+            return "Argent : ayez au moins 1 $ en poche (ramassez ou retirez un billet), puis réessayez.".into();
+        };
+        let have = amount_of(bank);
+        let add = amount.min((BUCKME_MAX - have).max(0));
+        return if add > 0 && set_amount(map, inv, bank, have + add) {
+            format!("Poche vide : +{add} $ sur le compte en banque. Retirez-les au distributeur ou à la banque.")
+        } else {
+            "Argent : poche vide et compte en banque plein ; retirez un billet, puis réessayez.".into()
+        };
     };
     let have = amount_of(item);
     let add = room(amount, have);
