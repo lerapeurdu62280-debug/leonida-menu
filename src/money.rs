@@ -5,7 +5,6 @@
 //! Disposition de l'inventaire et de l'enregistrement (0xE0 octets) relevée par le trainer GPL d'edupode
 //! (github.com/edupode/Xbox-game-trainer) ; ce code-ci est écrit de zéro.
 use crate::{image, mem_read};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Site {
     rva: usize,
@@ -19,10 +18,7 @@ const APPLY_RECORD: Site = Site { rva: 0x00CE_E0B0, bytes: &[0x41, 0x57, 0x41, 0
 
 const CASH: u32 = 0x7C40_7083;
 const POCKET: u32 = 0xED7F_9A66;
-const STASH: u32 = 0xF03A_F3B9;
-const CASH_SLOT: u32 = 0xF824_8DC6;
 pub const POCKET_MAX: i64 = 20_000;
-const STASH_MAX: i64 = 50_000_000;
 const ENTITY_ID: usize = 0x9C;
 
 fn matches(s: &Site) -> bool {
@@ -121,40 +117,9 @@ fn set_amount(map: usize, inv: usize, item: usize, new: i64) -> bool {
     apply(map, inv, &mut r)
 }
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(0x4C45_4F00_0000_0001); // « LEO » : nos identifiants à nous
-
-/// Crée un objet argent dans un contenant qui n'en a pas encore.
-fn create_cash(map: usize, inv: usize, all: &[usize], container: usize, amount: i64) -> bool {
-    let (Some(c0), Some(c1)) = (u64_at(container + 0x20), id_of(container)) else { return false };
-    let id1 = loop {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        if !all.iter().any(|&n| id_of(n) == Some(id)) {
-            break id;
-        }
-    };
-    let mut r = Record([0; 0xE0]);
-    r.put(0x00, &0x8000_0000_0000_0000u64.to_le_bytes());
-    r.put(0x08, &id1.to_le_bytes());
-    r.put(0x10, &c0.to_le_bytes());
-    r.put(0x18, &c1.to_le_bytes());
-    r.put(0x20, &(amount as u64).to_le_bytes());
-    r.put(0x28, &0x3A_FFF4_417Fu64.to_le_bytes());
-    r.put(0x30, &0xDFAD_CFB3_FFFF_FFFFu64.to_le_bytes());
-    r.put(0x38, &CASH.to_le_bytes());
-    r.put(0x3C, &CASH_SLOT.to_le_bytes());
-    r.put(0x40, &0x0100_0001_5643_5452u64.to_le_bytes());
-    r.put(0x68 + 0x28, &0x3A_FFF4_417Fu64.to_le_bytes());
-    r.put(0x68 + 0x30, &0xFFFF_FFFFu64.to_le_bytes());
-    r.put(0x68 + 0x38, &0xA121_2100_0000_0000u64.to_le_bytes());
-    r.put(0x68 + 0x40, &0x0100_0001_A121_2100u64.to_le_bytes());
-    r.put(0xD0, &0x9_0000_0001u64.to_le_bytes());
-    apply(map, inv, &mut r)
-}
-
-/// Comment répartir `amount` : la poche jusqu'à 20 000 $, le reste au coffre (s'il existe).
-pub fn split(amount: i64, in_pocket: i64, has_stash: bool) -> (i64, i64) {
-    let p = if has_stash { amount.min((POCKET_MAX - in_pocket).max(0)) } else { amount };
-    (p, amount - p)
+/// Ce qu'on peut ajouter à la poche (plafond du jeu : 20 000 $).
+pub fn room(amount: i64, in_pocket: i64) -> i64 {
+    amount.clamp(0, (POCKET_MAX - in_pocket).max(0))
 }
 
 /// Ajoute `amount` dollars au personnage. À appeler sur le fil du jeu. Renvoie le message pour le lanceur.
@@ -182,24 +147,17 @@ pub fn add(ped: usize, amount: i64) -> String {
     let Some(&pocket) = all.iter().find(|&&n| def_of(n) == Some(POCKET) && under_root(n)) else {
         return "Argent : partie pas encore chargée, réessayez dans un instant.".into();
     };
-    let stash = all.iter().copied().find(|&n| def_of(n) == Some(STASH));
-    let cash_in = |c: usize| all.iter().copied().find(|&n| def_of(n) == Some(CASH) && ptr_at(n + 0x30).and_then(id_of) == id_of(c));
-    let in_pocket = cash_in(pocket).map_or(0, amount_of);
-    let (to_pocket, to_stash) = split(amount, in_pocket, stash.is_some());
-    let mut ok = true;
-    let mut put = |c: usize, delta: i64, max: i64| {
-        if delta <= 0 {
-            return;
-        }
-        ok &= match cash_in(c) {
-            Some(item) => set_amount(map, inv, item, (amount_of(item) + delta).min(max)),
-            None => create_cash(map, inv, &all, c, delta.min(max)),
-        };
+    // Seule la pile de billets déjà en poche est modifiée : une pile inventée (coffre de la maison) se voit mais
+    // bloque retraits et virements, car le registre du compte ne la connaît pas.
+    let Some(item) = all.iter().copied().find(|&n| def_of(n) == Some(CASH) && ptr_at(n + 0x30).and_then(id_of) == id_of(pocket)) else {
+        return "Argent : ayez au moins 1 $ en poche (ramassez ou retirez un billet), puis réessayez.".into();
     };
-    put(pocket, to_pocket, if stash.is_some() { POCKET_MAX } else { STASH_MAX });
-    if let Some(s) = stash {
-        put(s, to_stash, STASH_MAX);
+    let have = amount_of(item);
+    let add = room(amount, have);
+    if add == 0 {
+        return format!("Argent : la poche est pleine ({} $ au plus).", POCKET_MAX);
     }
+    let ok = set_amount(map, inv, item, have + add);
     let fmt = |v: i64| {
         let s = v.to_string();
         let mut o = String::new();
@@ -211,10 +169,10 @@ pub fn add(ped: usize, amount: i64) -> String {
         }
         o
     };
-    match (ok, to_stash > 0) {
-        (false, _) => "Argent : le jeu a refusé l'ajout.".into(),
-        (true, true) => format!("+{} $ : {} en poche, {} au coffre. À dépenser dans la partie : le jeu ne le garde pas à la sauvegarde.", fmt(amount), fmt(to_pocket), fmt(to_stash)),
-        (true, false) => format!("+{} $ en poche. À dépenser dans la partie : le jeu ne le garde pas à la sauvegarde.", fmt(amount)),
+    if ok {
+        format!("+{} $ en poche. À dépenser dans la partie : le jeu ne le garde pas à la sauvegarde.", fmt(add))
+    } else {
+        "Argent : le jeu a refusé l'ajout.".into()
     }
 }
 
@@ -222,10 +180,10 @@ pub fn add(ped: usize, amount: i64) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn repartition() {
-        assert_eq!(split(10_000, 5_000, true), (10_000, 0));
-        assert_eq!(split(100_000, 5_000, true), (15_000, 85_000));
-        assert_eq!(split(100_000, 25_000, true), (0, 100_000));
-        assert_eq!(split(100_000, 5_000, false), (100_000, 0));
+    fn plafond_poche() {
+        assert_eq!(room(10_000, 5_000), 10_000);
+        assert_eq!(room(100_000, 5_000), 15_000);
+        assert_eq!(room(100_000, 25_000), 0);
+        assert_eq!(room(-5, 0), 0);
     }
 }
