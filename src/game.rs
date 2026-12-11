@@ -235,7 +235,7 @@ fn refresh_balances() {
     let ped = rd_u64(PED_GLOBAL.load(Ordering::Relaxed) as usize) as usize;
     if ped != 0 {
         if let Some(n) = crate::money::lift_caps(ped).filter(|&n| n > 0) {
-            note(&format!("Plafonds levés ({n}) : poche sans limite pendant la partie, BuckMe jusqu'à 1 500 000 $."));
+            note(&format!("Plafonds levés ({n}) : poche sans limite pendant la partie, BuckMe et compte famille jusqu'à 1 500 000 $."));
         }
     }
     let now = if ped == 0 { String::new() } else { crate::money::balances() };

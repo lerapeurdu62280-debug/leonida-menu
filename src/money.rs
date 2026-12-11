@@ -106,6 +106,8 @@ pub fn lift_caps(ped: usize) -> Option<usize> {
             let new = match entry(e) {
                 (POCKET_MAX, _) => LIFTED_MAX,
                 (15_000, SLOT_BUCKME_1) => BUCKME_MAX,
+                // Deux boîtes à 5 000 $ (dont le compte famille sous le compte courant), lequel est lequel : pas encore relevé.
+                (5_000, 0x5A70_9045 | 0x937A_1270) => BUCKME_MAX,
                 _ => continue,
             };
             // SAFETY : entrée lue juste avant dans une table du tas du jeu (données inscriptibles).
