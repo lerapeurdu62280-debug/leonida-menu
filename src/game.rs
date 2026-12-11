@@ -233,6 +233,11 @@ fn refresh_balances() {
     }
     *last = Some(std::time::Instant::now());
     let ped = rd_u64(PED_GLOBAL.load(Ordering::Relaxed) as usize) as usize;
+    if ped != 0 {
+        if let Some(n) = crate::money::lift_caps(ped).filter(|&n| n > 0) {
+            note(&format!("Plafonds de 20 000 $ levés ({n}) : poche et réserve sans limite pour cette partie."));
+        }
+    }
     let now = if ped == 0 { String::new() } else { crate::money::balances() };
     if let Ok(mut b) = BALANCES.lock() {
         *b = now;

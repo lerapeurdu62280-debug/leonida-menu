@@ -55,17 +55,65 @@ const NAMES: [(u32, &str); 6] = [
 ];
 
 /// Tout l'inventaire du joueur, une ligne par objet : définition, nom connu, quantité, définition du contenant.
-pub fn inventory(ped: usize) -> String {
-    let Some(id) = u32_at(ped + ENTITY_ID) else { return "pas de joueur\n".into() };
+/// Les objets de l'inventaire du joueur, ou None si le jeu n'est pas prêt.
+fn player_nodes(ped: usize) -> Option<Vec<usize>> {
+    let id = u32_at(ped + ENTITY_ID)?;
     if !matches(&INVENTORY_GET) {
-        return "absent de cette version du jeu\n".into();
+        return None;
     }
     // SAFETY : signature vérifiée ci-dessus.
     let get = unsafe { std::mem::transmute::<usize, extern "C" fn(u32) -> usize>(image().0 + INVENTORY_GET.rva) };
     let inv = get(id);
-    let Some(map) = (inv != 0).then(|| ptr_at(inv + 0x10)).flatten() else { return "inventaire introuvable\n".into() };
+    let map = (inv != 0).then(|| ptr_at(inv + 0x10)).flatten()?;
+    Some(nodes(map))
+}
+
+static LIFTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const SLOT_POCKET: u32 = 0xF824_8DC6;
+const LIFTED_MAX: i64 = 0x7FFF_FFFF;
+
+/// Plafond actuel de la poche (relevé une fois les plafonds levés).
+pub fn pocket_max() -> i64 {
+    if LIFTED.load(std::sync::atomic::Ordering::Relaxed) { 10_000_000 } else { POCKET_MAX }
+}
+
+/// Lève les plafonds de 20 000 $ (poche, réserve) dans la table des emplacements de la définition du liquide :
+/// entrées de 16 octets {i64 max, u32 emplacement}. Méthode : « worldsmith by worldsmithh » (WorldSmithTrainerVI).
+/// La table est retrouvée depuis la définition (pas d'adresse fixe) : celle qui contient l'emplacement poche à 20 000.
+pub fn lift_caps(ped: usize) -> Option<usize> {
+    if LIFTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return Some(0);
+    }
+    let nodes = player_nodes(ped)?;
+    let def = nodes.iter().copied().find(|&n| def_of(n) == Some(CASH)).and_then(|n| ptr_at(n + 0x38))?;
+    for off in (0..0x400).step_by(8) {
+        let Some(table) = ptr_at(def + off) else { continue };
+        let mut b = [0u8; 64 * 16];
+        if !mem_read(table, &mut b) {
+            continue;
+        }
+        let entry = |e: &[u8]| (i64::from_le_bytes(e[..8].try_into().unwrap()), u32::from_le_bytes(e[8..12].try_into().unwrap()));
+        if !b.chunks_exact(16).any(|e| entry(e) == (POCKET_MAX, SLOT_POCKET)) {
+            continue;
+        }
+        let mut n = 0;
+        for (i, e) in b.chunks_exact(16).enumerate() {
+            if entry(e).0 == POCKET_MAX {
+                // SAFETY : entrée lue juste avant dans une table du tas du jeu (données inscriptibles).
+                unsafe { ((table + i * 16) as *mut i64).write_unaligned(LIFTED_MAX) };
+                n += 1;
+            }
+        }
+        LIFTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        return Some(n);
+    }
+    None
+}
+
+pub fn inventory(ped: usize) -> String {
+    let Some(all) = player_nodes(ped) else { return "inventaire introuvable\n".into() };
     let mut out = String::from("definition nom quantite contenant\n");
-    for n in nodes(map) {
+    for n in all {
         let d = def_of(n).unwrap_or(0);
         let name = NAMES.iter().find(|(h, _)| *h == d).map_or("-", |(_, s)| s);
         let parent = ptr_at(n + 0x30).and_then(def_of).unwrap_or(0);
@@ -171,7 +219,7 @@ pub fn room(amount: i64, in_pocket: i64) -> i64 {
     if amount < 0 {
         return amount.max(1 - in_pocket).min(0);
     }
-    amount.clamp(0, (POCKET_MAX - in_pocket).max(0))
+    amount.clamp(0, (pocket_max() - in_pocket).max(0))
 }
 
 /// Ajoute `amount` dollars au personnage. À appeler sur le fil du jeu. Renvoie le message pour le lanceur.
@@ -207,7 +255,7 @@ pub fn add(ped: usize, amount: i64) -> String {
     let have = amount_of(item);
     let add = room(amount, have);
     if add == 0 {
-        return if amount < 0 { "Argent : la poche est déjà au minimum.".into() } else { format!("Argent : la poche est pleine ({} $ au plus).", POCKET_MAX) };
+        return if amount < 0 { "Argent : la poche est déjà au minimum.".into() } else { format!("Argent : la poche est pleine ({} $ au plus).", pocket_max()) };
     }
     let ok = set_amount(map, inv, item, have + add);
     let fmt = |v: i64| {
