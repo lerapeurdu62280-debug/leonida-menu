@@ -34,21 +34,15 @@ const VEH_READ: Site = Site { name: "VEH_READ", rva: 0x3011A91, bytes: &[0x48, 0
 /// La triche « véhicule » du jeu plante (image+0x2215c35, écriture en 0) si le modèle n'est pas déjà en mémoire :
 /// on le demande d'abord, et on la lance une fois le modèle chargé (relevé par le trainer d'edupode).
 const ARCHETYPE: Site = Site { name: "ARCHETYPE", rva: 0xBF810, bytes: &[0x56, 0x57, 0x55, 0x53, 0x48, 0x85, 0xC9, 0x74, 0x4B, 0x44, 0x8B, 0x15, 0xB4, 0x64, 0x61, 0x07] };
-const MODEL_LOADED: Site = Site { name: "MODEL_LOADED", rva: 0x4F16110, bytes: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xCD, 0x81, 0xE5, 0xFF, 0xFF, 0x3F, 0x00] };
-const REQUEST_MODEL: Site = Site { name: "REQUEST_MODEL", rva: 0x4461060, bytes: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE, 0x78, 0x28, 0x48, 0x8D, 0x3D] };
 const NO_MODEL: u32 = 0x3F_FFFF;
+/// Demande « avec poignée » (poignée de 16 octets, index) : charge le modèle ET ses dépendances (physique).
+/// Sans elle la voiture apparaît figée en l'air. Séquence relevée par GhostX.
+const MODEL_HOLD: Site = Site { name: "MODEL_HOLD", rva: 0x3B25440, bytes: &[0x56, 0x48, 0x83, 0xEC, 0x60, 0x89, 0x54, 0x24, 0x48] };
+const HOLD_READY: Site = Site { name: "HOLD_READY", rva: 0x51E7FF0, bytes: &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE] };
+const HOLD_FREE: Site = Site { name: "HOLD_FREE", rva: 0x52D56F0, bytes: &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB7, 0x01] };
 /// Le véhicule en cours de chargement : (modèle, id, depuis).
-static LOADING: Mutex<Option<(u64, u32, std::time::Instant)>> = Mutex::new(None);
+static LOADING: Mutex<Option<(u64, [u8; 16], std::time::Instant)>> = Mutex::new(None);
 
-/// Le contexte d'appel d'une native du jeu (ce que sa machine virtuelle passe).
-#[repr(C)]
-struct CallContext {
-    args: *mut u64,
-    results: *mut u64,
-    arg_cells: u32,
-    result_cells: u32,
-    rest: [u64; 16],
-}
 
 /// Clé de modèle = 64 bits bas de MurmurHash3_x64_128 (graine 0) du nom en minuscules (vérifié contre les clés
 /// publiées par CTA/Kerosene). Ordre : Tempesta, Itali RSX, Emerus, Furia, Banshee, Coquette, '90 Elegy, Dominator.
@@ -267,7 +261,7 @@ fn ok(a: Action) -> bool {
         Action::WantedDown => &WANTED_DOWN,
         Action::NextWeather => &WEATHER,
         Action::SpawnCar(_) => {
-            for s in [&SPAWN, &ARCHETYPE, &MODEL_LOADED, &REQUEST_MODEL] {
+            for s in [&SPAWN, &ARCHETYPE, &MODEL_HOLD, &HOLD_READY, &HOLD_FREE] {
                 if !matches(s) {
                     note(&format!("{} : absente de cette version du jeu", s.name));
                     return false;
@@ -314,10 +308,9 @@ fn run(a: Action) {
                 note("Ce véhicule n'est pas disponible dans votre partie pour l'instant.");
                 return;
             }
-            if game!(MODEL_LOADED, fn(u32) -> u8)(id) == 0 {
-                request_model(model);
-            }
-            *l = Some((model, id, std::time::Instant::now()));
+            let mut hold = [0u8; 16];
+            game!(MODEL_HOLD, fn(*mut u8, u32) -> *mut u8)(hold.as_mut_ptr(), id);
+            *l = Some((model, hold, std::time::Instant::now()));
             note("Véhicule en chargement…");
         }
         Action::WantedUp | Action::WantedDown | Action::AddMoney(_) if ped == 0 => note("Pas de joueur pour l'instant."),
@@ -382,25 +375,23 @@ pub fn install_when_ready() {
         .ok();
 }
 
-fn request_model(model: u64) {
-    let mut args = [model, 0];
-    let mut results = [0u64; 4];
-    let mut ctx = CallContext { args: args.as_mut_ptr(), results: results.as_mut_ptr(), arg_cells: 2, result_cells: 0, rest: [0; 16] };
-    game!(REQUEST_MODEL, fn(*mut CallContext))(&mut ctx);
-}
 
 /// Le véhicule demandé arrive dès que son modèle est chargé (15 s au plus).
 fn spawn_when_loaded() {
     let Ok(mut l) = LOADING.try_lock() else { return };
-    let Some((model, id, since)) = *l else { return };
-    if game!(MODEL_LOADED, fn(u32) -> u8)(id) != 0 {
+    let Some((model, mut hold, since)) = *l else { return };
+    if game!(HOLD_READY, fn(*mut u8) -> u8)(hold.as_mut_ptr()) != 0 {
         *l = None;
         let lift = drop_spawn_lift();
         game!(SPAWN, fn(u64))(model);
+        game!(HOLD_FREE, fn(*mut u8))(hold.as_mut_ptr());
         note(&format!("Véhicule demandé : il arrive à côté de toi ({lift})."));
     } else if since.elapsed().as_secs() >= 15 {
         *l = None;
+        game!(HOLD_FREE, fn(*mut u8))(hold.as_mut_ptr());
         note("Le jeu n'a pas chargé ce véhicule en 15 s : réessaie, ou choisis-en un autre.");
+    } else {
+        *l = Some((model, hold, since));
     }
 }
 
