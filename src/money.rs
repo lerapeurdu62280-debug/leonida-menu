@@ -71,6 +71,11 @@ fn player_nodes(ped: usize) -> Option<Vec<usize>> {
 static LIFTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const SLOT_POCKET: u32 = 0xF824_8DC6;
 const LIFTED_MAX: i64 = 0x7FFF_FFFF;
+/// Boîte BuckMe du palier 1 (15 000 $) : son emplacement dans la même table. Relevé par save-garage (faits seulement).
+const SLOT_BUCKME_1: u32 = 0x0068_54CF;
+/// Palier le plus haut du jeu ; au-delà de i32::MAX BuckMe affiche un objectif négatif et se bloque (menyoo-dx12).
+const BUCKME_MAX: i64 = 1_500_000;
+static TABLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Plafond actuel de la poche (relevé une fois les plafonds levés).
 pub fn pocket_max() -> i64 {
@@ -98,12 +103,16 @@ pub fn lift_caps(ped: usize) -> Option<usize> {
         }
         let mut n = 0;
         for (i, e) in b.chunks_exact(16).enumerate() {
-            if entry(e).0 == POCKET_MAX {
-                // SAFETY : entrée lue juste avant dans une table du tas du jeu (données inscriptibles).
-                unsafe { ((table + i * 16) as *mut i64).write_unaligned(LIFTED_MAX) };
-                n += 1;
-            }
+            let new = match entry(e) {
+                (POCKET_MAX, _) => LIFTED_MAX,
+                (15_000, SLOT_BUCKME_1) => BUCKME_MAX,
+                _ => continue,
+            };
+            // SAFETY : entrée lue juste avant dans une table du tas du jeu (données inscriptibles).
+            unsafe { ((table + i * 16) as *mut i64).write_unaligned(new) };
+            n += 1;
         }
+        TABLE.store(table, std::sync::atomic::Ordering::Relaxed);
         LIFTED.store(true, std::sync::atomic::Ordering::Relaxed);
         return Some(n);
     }
@@ -112,7 +121,20 @@ pub fn lift_caps(ped: usize) -> Option<usize> {
 
 pub fn inventory(ped: usize) -> String {
     let Some(all) = player_nodes(ped) else { return "inventaire introuvable\n".into() };
-    let mut out = String::from("definition nom quantite contenant\n");
+    let mut out = String::new();
+    let table = TABLE.load(std::sync::atomic::Ordering::Relaxed);
+    let mut b = [0u8; 64 * 16];
+    if table != 0 && mem_read(table, &mut b) {
+        out += "table des plafonds du liquide (max emplacement)\n";
+        for e in b.chunks_exact(16) {
+            let (max, slot) = (i64::from_le_bytes(e[..8].try_into().unwrap()), u32::from_le_bytes(e[8..12].try_into().unwrap()));
+            if slot == 0 && max == 0 {
+                break;
+            }
+            out += &format!("{max} {slot:08X}\n");
+        }
+    }
+    out += "definition nom quantite contenant\n";
     for n in all {
         let d = def_of(n).unwrap_or(0);
         let name = NAMES.iter().find(|(h, _)| *h == d).map_or("-", |(_, s)| s);
