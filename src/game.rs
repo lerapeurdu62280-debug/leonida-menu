@@ -182,6 +182,29 @@ pub unsafe fn detour(site: usize, hook: extern "C" fn()) -> Result<(), &'static 
     Ok(())
 }
 
+/// `vaddss xmm1, xmm1, [+2,0 m]` dans SPAWN : le jeu lève le véhicule de 2 m, il tombait du ciel. Relevé par GhostX.
+const SPAWN_LIFT: (usize, [u8; 8]) = (0x301_1E00, [0xC5, 0xF2, 0x58, 0x0D, 0xCC, 0x7D, 0x14, 0x03]);
+
+/// Neutralise la levée de 2 m (une fois, seulement si les octets sont bien ceux attendus).
+fn drop_spawn_lift() {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        let at = image().0 + SPAWN_LIFT.0;
+        let mut b = [0u8; 8];
+        if !mem_read(at, &mut b) || b != SPAWN_LIFT.1 {
+            return;
+        }
+        let mut old = PAGE_PROTECTION_FLAGS(0);
+        // SAFETY : 8 octets vérifiés ci-dessus, remplacés d'un seul coup par des NOP.
+        unsafe {
+            if VirtualProtect(at as *const c_void, 8, PAGE_EXECUTE_READWRITE, &mut old).is_ok() {
+                (*(at as *const AtomicU64)).store(u64::from_le_bytes([0x90; 8]), Ordering::SeqCst);
+                let _ = VirtualProtect(at as *const c_void, 8, old, &mut old);
+            }
+        }
+    });
+}
+
 /// Tourne sur le fil du jeu, plusieurs fois par seconde. Ne bloque jamais et ne panique jamais.
 extern "C" fn on_game_thread() {
     let acts = match QUEUE.try_lock() {
@@ -322,6 +345,7 @@ fn spawn_when_loaded() {
     let Some((model, id, since)) = *l else { return };
     if game!(MODEL_LOADED, fn(u32) -> u8)(id) != 0 {
         *l = None;
+        drop_spawn_lift();
         game!(SPAWN, fn(u64))(model);
         note("Véhicule demandé : il arrive à côté de toi.");
     } else if since.elapsed().as_secs() >= 15 {
