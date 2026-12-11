@@ -25,6 +25,11 @@ pub fn parse(line: &str) -> Option<Action> {
 static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Écrit un fichier à côté de leonida-status.txt (dossier mods).
+/// Lit un fichier à côté de leonida-status.txt (dossier mods).
+pub fn read_beside(name: &str) -> Option<String> {
+    DIR.get().and_then(|d| std::fs::read_to_string(d.join(name)).ok())
+}
+
 pub fn write_beside(name: &str, text: &str) -> bool {
     DIR.get().is_some_and(|d| std::fs::write(d.join(name), text).is_ok())
 }

@@ -234,8 +234,16 @@ fn refresh_balances() {
     *last = Some(std::time::Instant::now());
     let ped = rd_u64(PED_GLOBAL.load(Ordering::Relaxed) as usize) as usize;
     if ped != 0 {
-        if let Some(n) = crate::money::lift_caps(ped).filter(|&n| n > 0) {
-            note(&format!("Plafonds levés ({n}) : poche sans limite pendant la partie, BuckMe et compte famille jusqu'à 1 500 000 $."));
+        let lifted = crate::money::lift_caps(ped);
+        if let Some(n) = lifted.filter(|&n| n > 0) {
+            let back = crate::money::keep_balances(ped, true);
+            note(&if back > 0 {
+                format!("Plafonds levés ({n}) et {back} $ rendus (retirés par le jeu au chargement).")
+            } else {
+                format!("Plafonds levés ({n}) : poche sans limite pendant la partie, BuckMe et compte famille jusqu'à 1 500 000 $.")
+            });
+        } else if lifted.is_some() {
+            crate::money::keep_balances(ped, false);
         }
     }
     let now = if ped == 0 { String::new() } else { crate::money::balances() };

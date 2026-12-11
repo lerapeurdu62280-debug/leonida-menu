@@ -57,6 +57,11 @@ const NAMES: [(u32, &str); 6] = [
 /// Tout l'inventaire du joueur, une ligne par objet : définition, nom connu, quantité, définition du contenant.
 /// Les objets de l'inventaire du joueur, ou None si le jeu n'est pas prêt.
 fn player_nodes(ped: usize) -> Option<Vec<usize>> {
+    player_inv(ped).map(|(_, _, n)| n)
+}
+
+/// (table, inventaire, objets) du joueur.
+fn player_inv(ped: usize) -> Option<(usize, usize, Vec<usize>)> {
     let id = u32_at(ped + ENTITY_ID)?;
     if !matches(&INVENTORY_GET) {
         return None;
@@ -65,7 +70,44 @@ fn player_nodes(ped: usize) -> Option<Vec<usize>> {
     let get = unsafe { std::mem::transmute::<usize, extern "C" fn(u32) -> usize>(image().0 + INVENTORY_GET.rva) };
     let inv = get(id);
     let map = (inv != 0).then(|| ptr_at(inv + 0x10)).flatten()?;
-    Some(nodes(map))
+    Some((map, inv, nodes(map)))
+}
+
+/// Comptes gardés d'une partie à l'autre : (contenant, plafond d'origine que le jeu impose au chargement).
+const KEPT: [(u32, i64); 3] = [(POCKET, POCKET_MAX), (0x2645_7C8E, 15_000), (0xCFEF_DCF1, 5_000)];
+const KEPT_FILE: &str = "leonida-argent.txt";
+
+/// « contenant=montant » par ligne -> montant pour ce contenant.
+fn kept_amount(text: &str, box_def: u32) -> Option<i64> {
+    text.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (u32::from_str_radix(k.trim(), 16).ok()? == box_def).then(|| v.trim().parse().ok()).flatten()
+    })
+}
+
+/// Le jeu ramène chaque compte à son plafond d'origine au chargement, avant que le mod le relève : juste après la
+/// levée, remet le montant noté pendant la partie précédente aux comptes retrouvés pile au plafond. Ensuite note
+/// les montants (appelé toutes les 2 s). Renvoie ce qui a été rendu, en $.
+pub fn keep_balances(ped: usize, just_lifted: bool) -> i64 {
+    let Some((map, inv, all)) = player_inv(ped) else { return 0 };
+    let saved = if just_lifted { crate::commands::read_beside(KEPT_FILE).unwrap_or_default() } else { String::new() };
+    let mut given = 0;
+    let mut now = String::new();
+    for (box_def, stock) in KEPT {
+        let Some(item) = all.iter().copied().find(|&n| def_of(n) == Some(CASH) && ptr_at(n + 0x30).and_then(def_of) == Some(box_def)) else { continue };
+        let mut have = amount_of(item);
+        if let Some(want) = kept_amount(&saved, box_def).filter(|&w| have == stock && w > have && w <= BUCKME_MAX.max(10_000_000)) {
+            if set_amount(map, inv, item, want) {
+                given += want - have;
+                have = want;
+            }
+        }
+        now += &format!("{box_def:08X}={have}\n");
+    }
+    if !now.is_empty() && !just_lifted || given > 0 {
+        let _ = crate::commands::write_beside(KEPT_FILE, &now);
+    }
+    given
 }
 
 static LIFTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -323,6 +365,13 @@ pub fn add(ped: usize, amount: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn montants_notes() {
+        let t = "ED7F9A66=35000\nCFEFDCF1=52293\n";
+        assert_eq!(kept_amount(t, 0xCFEF_DCF1), Some(52293));
+        assert_eq!(kept_amount(t, 0x2645_7C8E), None);
+    }
+
     #[test]
     fn plafond_poche() {
         assert_eq!(room(10_000, 5_000), 10_000);
