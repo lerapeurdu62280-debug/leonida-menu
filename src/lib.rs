@@ -8,6 +8,7 @@ pub mod overlay;
 pub mod scan;
 pub mod settings;
 pub mod stats;
+pub mod teleport;
 pub mod ui;
 
 use std::ffi::{c_char, c_void, CStr, CString};

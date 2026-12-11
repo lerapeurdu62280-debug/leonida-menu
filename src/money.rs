@@ -18,6 +18,8 @@ const APPLY_RECORD: Site = Site { rva: 0x00CE_E0B0, bytes: &[0x41, 0x57, 0x41, 0
 
 const CASH: u32 = 0x7C40_7083;
 const POCKET: u32 = 0xED7F_9A66;
+/// Réserve de la maison (même emplacement de plafond que la poche, relevé avec elle).
+const STASH: u32 = 0xF03A_F3B9;
 pub const POCKET_MAX: i64 = 20_000;
 const ENTITY_ID: usize = 0x9C;
 
@@ -74,7 +76,7 @@ fn player_inv(ped: usize) -> Option<(usize, usize, Vec<usize>)> {
 }
 
 /// Comptes gardés d'une partie à l'autre : (contenant, plafond d'origine que le jeu impose au chargement).
-const KEPT: [(u32, i64); 3] = [(POCKET, POCKET_MAX), (0x2645_7C8E, 15_000), (0xCFEF_DCF1, 5_000)];
+const KEPT: [(u32, i64); 4] = [(POCKET, POCKET_MAX), (0x2645_7C8E, 15_000), (0xCFEF_DCF1, 5_000), (STASH, 20_000)];
 const KEPT_FILE: &str = "leonida-argent.txt";
 
 /// « contenant=montant » par ligne -> montant pour ce contenant.

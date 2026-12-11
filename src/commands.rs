@@ -17,6 +17,8 @@ pub fn parse(line: &str) -> Option<Action> {
         ("wanted+", None) => Some(Action::WantedUp),
         ("wanted-", None) => Some(Action::WantedDown),
         ("weather", None) => Some(Action::NextWeather),
+        ("note", Some(n)) => n.parse::<u8>().ok().filter(|i| (*i as usize) < crate::teleport::SLOTS).map(Action::SavePlace),
+        ("go", Some(n)) => n.parse::<u8>().ok().filter(|i| (*i as usize) < crate::teleport::SLOTS).map(Action::GoPlace),
         ("money", Some(n)) => n.parse::<i64>().ok().filter(|v| (1..=10_000_000).contains(v) || (-20_000..=-1).contains(v)).map(Action::AddMoney),
         _ => None,
     }

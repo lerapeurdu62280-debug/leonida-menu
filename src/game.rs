@@ -68,6 +68,8 @@ pub enum Action {
     Armour,
     Inventory,
     AddMoney(i64),
+    SavePlace(u8),
+    GoPlace(u8),
 }
 
 /// La fonction de manette du jeu (rva, signature) : sert à retrouver l'image du jeu dans la mémoire de LARP.
@@ -259,6 +261,7 @@ pub fn balances() -> String {
 /// Tourne sur le fil du jeu, plusieurs fois par seconde. Ne bloque jamais et ne panique jamais.
 extern "C" fn on_game_thread() {
     refresh_balances();
+    crate::teleport::step(rd_u64(PED_GLOBAL.load(Ordering::Relaxed) as usize) as usize);
     let acts = match QUEUE.try_lock() {
         Ok(mut q) if !q.is_empty() => std::mem::take(&mut *q),
         _ => {
@@ -288,7 +291,7 @@ fn ok(a: Action) -> bool {
             }
             return true;
         }
-        Action::AddMoney(_) | Action::Inventory => return true, // money vérifie ses propres fonctions
+        Action::AddMoney(_) | Action::Inventory | Action::SavePlace(_) | Action::GoPlace(_) => return true, // money vérifie ses propres fonctions
         Action::Armour => &ARMOUR,
     };
     if matches(s) {
@@ -335,6 +338,9 @@ fn run(a: Action) {
         }
         Action::WantedUp | Action::WantedDown | Action::AddMoney(_) if ped == 0 => note("Pas de joueur pour l'instant."),
         Action::AddMoney(n) => note(&crate::money::add(ped, n)),
+        Action::SavePlace(_) | Action::GoPlace(_) if ped == 0 => note("Pas de joueur pour l'instant."),
+        Action::SavePlace(n) => note(&crate::teleport::save(ped, n as usize)),
+        Action::GoPlace(n) => note(&crate::teleport::go(n as usize)),
         Action::Armour if ped != 0 => {
             game!(ARMOUR, fn(usize))(ped);
             note("Armure remplie.");
